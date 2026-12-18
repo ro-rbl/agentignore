@@ -1,0 +1,2 @@
+{"type":"assistant","sessionId":"claude-other","cwd":"/some/completely/different/repo","timestamp":"2026-12-16T10:00:00.000Z","message":{"id":"msg_o1","role":"assistant","content":[{"type":"tool_use","id":"tu_o1","name":"Read","input":{"file_path":"/some/completely/different/repo/Cargo.lock"}}]}}
+{"type":"user","sessionId":"claude-other","cwd":"/some/completely/different/repo","timestamp":"2026-12-16T10:00:01.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu_o1","content":"{{BIG_LOCKFILE}}"}]}}

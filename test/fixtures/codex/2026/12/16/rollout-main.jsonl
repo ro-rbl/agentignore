@@ -1,0 +1,14 @@
+{"timestamp":"2026-12-16T11:00:00.000Z","type":"session_meta","payload":{"id":"codex-sess-1","timestamp":"2026-12-16T11:00:00.000Z","cwd":"{{REPO}}","originator":"codex_cli_rs"}}
+{"timestamp":"2026-12-16T11:00:01.000Z","type":"turn_context","payload":{"cwd":"{{REPO}}"}}
+{"timestamp":"2026-12-16T11:00:02.000Z","type":"response_item","payload":{"type":"function_call","name":"shell","call_id":"call_1","arguments":"{\"command\":[\"bash\",\"-lc\",\"cat Cargo.lock\"]}"}}
+{"timestamp":"2026-12-16T11:00:03.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_1","output":"{\"output\":\"{{BIG_LOCKFILE}}\",\"metadata\":{\"exit_code\":0}}"}}
+{"timestamp":"2026-12-16T11:00:04.000Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"call_2","arguments":"{\"cmd\":\"sed -n '1,200p' prisma/migrations/20260101_init/migration.sql\"}"}}
+{"timestamp":"2026-12-16T11:00:05.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_2","output":"Chunk ID: c1\nWall time: 0.01s\nProcess exited with code 0\nOriginal token count: 1500\nOutput:\n{{MED_DIST}}"}}
+{"timestamp":"2026-12-16T11:00:06.000Z","type":"response_item","payload":{"type":"function_call","name":"shell_command","call_id":"call_3","arguments":"{\"command\":\"cat src/edited-by-codex.ts\"}"}}
+{"timestamp":"2026-12-16T11:00:07.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_3","output":"{{BIG_DOC}}"}}
+{"timestamp":"2026-12-16T11:00:08.000Z","type":"response_item","payload":{"type":"function_call","name":"shell_command","call_id":"call_4","arguments":"{\"command\":\"cat src/edited-by-codex.ts\"}"}}
+{"timestamp":"2026-12-16T11:00:09.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_4","output":"{{BIG_DOC}}"}}
+{"timestamp":"2026-12-16T11:00:10.000Z","type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","call_id":"call_5","input":"*** Begin Patch\n*** Update File: src/edited-by-codex.ts\n@@\n-old\n+new\n*** End Patch"}}
+{"timestamp":"2026-12-16T11:00:11.000Z","type":"response_item","payload":{"type":"function_call","name":"shell_command","call_id":"call_6","arguments":"{\"command\":\"cargo test\"}"}}
+{"timestamp":"2026-12-16T11:00:12.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_6","output":"{{BIG_TEST_OUT}}"}}
+corrupt-codex-line

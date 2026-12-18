@@ -1,0 +1,42 @@
+{
+  "name": "agentignore",
+  "version": "0.1.0",
+  "description": "Zero-config local CLI that scans coding-agent transcripts for wasted file reads and noisy commands, then generates an actionable ignore-file diff.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "agentignore": "./dist/cli.js"
+  },
+  "main": "./dist/scanner/index.js",
+  "types": "./dist/scanner/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18.17.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node -e \"import('node:fs').then((m) => m.chmodSync('dist/cli.js', 0o755))\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && tsc -p tsconfig.test.json && node --test dist-test/test/agentignore.test.js",
+    "test:only": "tsc -p tsconfig.test.json && node --test dist-test/test/agentignore.test.js",
+    "clean": "rm -rf dist dist-test"
+  },
+  "keywords": [
+    "cli",
+    "claude-code",
+    "codex",
+    "cursor",
+    "claudeignore",
+    "cursorignore",
+    "tokens",
+    "ai",
+    "developer-tools"
+  ],
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}
