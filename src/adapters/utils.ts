@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 export interface JsonlReadResult {
@@ -267,21 +268,50 @@ const VALUE_TAKING_FLAGS: Record<string, Set<string>> = {
   cat: new Set([]),
 };
 
+export interface ParsedShellFileRead {
+  path: string;
+  cwd?: string;
+}
+
+function expandHome(target: string): string {
+  if (target === '~') return os.homedir();
+  if (target.startsWith('~/')) return path.join(os.homedir(), target.slice(2));
+  return target;
+}
+
 /**
- * If a shell command is a simple direct file read (e.g. `cat foo`, `sed -n '1,200p' foo`,
- * `head -n 100 foo`, `nl -ba foo`), returns the target file path.
- * Returns null for piped/chained commands or non-read commands.
+ * Strip leading `cd <dir> &&` or `cd <dir>;` prefixes from a shell command,
+ * returning the remaining command and the last explicit directory (if simple).
  */
-export function extractFileReadFromShellCommand(rawCommand: string): string | null {
-  const unwrapped = unwrapShellCommand(rawCommand).replace(/\s+2>&1\s*$/, '').trim();
-  if (!unwrapped) return null;
+function stripLeadingCd(command: string): { rest: string; cwd?: string } {
+  let rest = command.trim();
+  let cwd: string | undefined;
+
+  const cdPrefix = /^cd\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))\s*(?:&&|;)\s*(.*)$/;
+  while (true) {
+    const match = cdPrefix.exec(rest);
+    if (!match) break;
+    const rawDir = (match[1] ?? match[2] ?? match[3] ?? '').trim();
+    const after = (match[4] ?? '').trim();
+    if (!rawDir || rawDir === '-' || rawDir.startsWith('$') || !after) break;
+    const expanded = expandHome(rawDir);
+    cwd = cwd && !path.isAbsolute(expanded) ? path.resolve(cwd, expanded) : expanded;
+    rest = after;
+  }
+
+  return { rest, cwd };
+}
+
+function parseSingleReadSegment(segment: string): string | null {
+  const cleaned = segment.replace(/\s+2>&1\s*$/, '').trim();
+  if (!cleaned) return null;
 
   // Skip pipelines, redirections, chaining, and command substitution.
-  if (/[|;&><`]|\$\(/.test(unwrapped)) {
+  if (/[|;&><`]|\$\(/.test(cleaned)) {
     return null;
   }
 
-  const tokens = tokenizeSimpleShell(unwrapped);
+  const tokens = tokenizeSimpleShell(cleaned);
   if (tokens.length < 2) return null;
 
   const cmd = path.basename(tokens[0]!);
@@ -331,7 +361,61 @@ export function extractFileReadFromShellCommand(rawCommand: string): string | nu
     return null;
   }
 
-  return candidate;
+  return expandHome(candidate);
+}
+
+/**
+ * If a shell command is a simple direct file read (optionally prefixed with
+ * `cd <dir> &&` or `cd <dir>;`), returns the target file path and any `cd` cwd.
+ * Returns null for piped/multi-file chained commands or non-read commands.
+ */
+export function parseShellFileRead(rawCommand: string): ParsedShellFileRead | null {
+  const unwrapped = unwrapShellCommand(rawCommand);
+  if (!unwrapped) return null;
+  const { rest, cwd } = stripLeadingCd(unwrapped);
+  const filePath = parseSingleReadSegment(rest);
+  if (!filePath) return null;
+  return cwd ? { path: filePath, cwd } : { path: filePath };
+}
+
+/**
+ * Convenience wrapper returning only the target file path for a direct shell file read.
+ */
+export function extractFileReadFromShellCommand(rawCommand: string): string | null {
+  return parseShellFileRead(rawCommand)?.path ?? null;
+}
+
+/**
+ * Returns true if a shell command chains two or more file-read commands together
+ * (e.g. `cat A && echo === && sed -n 1,80p B`), where combined stdout cannot be
+ * accurately split per file.
+ */
+export function isChainedFileReadCommand(rawCommand: string): boolean {
+  const unwrapped = unwrapShellCommand(rawCommand);
+  if (!unwrapped) return false;
+  const { rest } = stripLeadingCd(unwrapped);
+  if (!/&&|;/.test(rest)) return false;
+
+  const segments = rest
+    .split(/\s*(?:&&|;)\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  let readCount = 0;
+  for (const seg of segments) {
+    const first = tokenizeSimpleShell(seg)[0];
+    const bin = first ? path.basename(first) : '';
+    if (bin === 'echo' || bin === 'printf' || bin === 'true' || bin === 'cd') {
+      continue;
+    }
+    if (parseSingleReadSegment(seg)) {
+      readCount += 1;
+    } else {
+      return false;
+    }
+  }
+
+  return readCount >= 2;
 }
 
 export function extractPatchedFilesFromApplyPatch(patchText: string): string[] {

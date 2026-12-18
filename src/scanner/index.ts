@@ -107,6 +107,7 @@ interface DiscoveredTranscript {
 
 function discoverTranscripts(
   adapters: TranscriptAdapter[],
+  repoRoot: string,
   logDirs?: string[],
 ): DiscoveredTranscript[] {
   const seen = new Set<string>();
@@ -131,7 +132,7 @@ function discoverTranscripts(
 
   for (const adapter of adapters) {
     const dir = adapter.defaultLogDir();
-    const files = adapter.discoverFiles(dir);
+    const files = adapter.discoverFiles(dir, repoRoot);
     for (const filePath of files) {
       if (seen.has(filePath)) continue;
       seen.add(filePath);
@@ -150,7 +151,7 @@ export function scanTranscripts(options: ScanOptions): ScanReport {
   const targetFiles = resolveTargetFiles(repoRoot, options.target);
   const ignoreMatcher = loadRepoIgnoreMatcher(repoRoot);
 
-  const transcripts = discoverTranscripts(adapters, options.logDirs);
+  const transcripts = discoverTranscripts(adapters, repoRoot, options.logDirs);
 
   let sessionsScanned = 0;
   let sessionsSkippedByRepo = 0;
@@ -318,20 +319,22 @@ export function scanTranscripts(options: ScanOptions): ScanReport {
           : undefined;
 
       if (ignoredBy) {
-        alreadyIgnoredWasteTokens += stats.totalTokens;
-        const existing = skippedGrouped.get(match.pattern);
-        if (existing) {
-          existing.tokens += stats.totalTokens;
-          existing.readCount += stats.readCount;
-        } else {
-          skippedGrouped.set(match.pattern, {
-            pattern: match.pattern,
-            category: match.category,
-            reason: match.reason,
-            ignoredBy,
-            tokens: stats.totalTokens,
-            readCount: stats.readCount,
-          });
+        if (stats.totalTokens > 0) {
+          alreadyIgnoredWasteTokens += stats.totalTokens;
+          const existing = skippedGrouped.get(match.pattern);
+          if (existing) {
+            existing.tokens += stats.totalTokens;
+            existing.readCount += stats.readCount;
+          } else {
+            skippedGrouped.set(match.pattern, {
+              pattern: match.pattern,
+              category: match.category,
+              reason: match.reason,
+              ignoredBy,
+              tokens: stats.totalTokens,
+              readCount: stats.readCount,
+            });
+          }
         }
         continue;
       }

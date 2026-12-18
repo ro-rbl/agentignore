@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { isChainedFileReadCommand } from '../adapters/utils.js';
 import type { FileStats, ManualReviewItem, RuleMatch } from '../types.js';
 
 export const DEFAULT_COST_PER_MILLION_TOKENS = 3.0;
@@ -343,6 +344,9 @@ export function normalizeCommandForGrouping(rawCommand: string): string {
 }
 
 export function getCommandTip(command: string): string {
+  if (isChainedFileReadCommand(command)) {
+    return 'Split chained file reads into targeted slices (sed -n / head -n) or use the dedicated Read tool';
+  }
   const cmd = command.trim().toLowerCase();
 
   if (/\bvitest\b/.test(cmd)) {

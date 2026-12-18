@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type {
@@ -13,9 +14,10 @@ import {
   detectBinaryOrBase64,
   discoverJsonlFiles,
   estimateTokens,
-  extractFileReadFromShellCommand,
   isRecord,
+  normalizeClaudeSlug,
   parseDate,
+  parseShellFileRead,
   readJsonlFile,
 } from './utils.js';
 
@@ -37,36 +39,67 @@ const EDIT_TOOL_NAMES = new Set([
 ]);
 const SHELL_TOOL_NAMES = new Set(['Bash', 'bash', 'shell']);
 
-function extractToolResultText(content: unknown, topLevelResult?: unknown): string {
+const ESTIMATED_IMAGE_BLOCK_TOKENS = 1_500;
+
+interface ToolResultPayload {
+  text: string;
+  mediaBytes: number;
+  mediaTokens: number;
+  hasBinaryBlock: boolean;
+}
+
+function extractToolResultPayload(content: unknown, topLevelResult?: unknown): ToolResultPayload {
   if (typeof content === 'string') {
-    return content;
+    return { text: content, mediaBytes: 0, mediaTokens: 0, hasBinaryBlock: false };
   }
   if (Array.isArray(content)) {
     const parts: string[] = [];
+    let mediaBytes = 0;
+    let mediaTokens = 0;
+    let hasBinaryBlock = false;
     for (const block of content) {
       if (typeof block === 'string') {
         parts.push(block);
       } else if (isRecord(block)) {
+        const blockType = asString(block.type);
+        if ((blockType === 'image' || blockType === 'document') && isRecord(block.source)) {
+          const data = asString(block.source.data);
+          hasBinaryBlock = true;
+          if (data) {
+            mediaBytes += Math.floor((data.length * 3) / 4);
+          }
+          mediaTokens += ESTIMATED_IMAGE_BLOCK_TOKENS;
+          continue;
+        }
         const text = asString(block.text) ?? asString(block.content);
         if (text) parts.push(text);
       }
     }
-    if (parts.length > 0) return parts.join('\n');
+    if (parts.length > 0 || hasBinaryBlock) {
+      return { text: parts.join('\n'), mediaBytes, mediaTokens, hasBinaryBlock };
+    }
   }
   if (isRecord(topLevelResult)) {
     const file = topLevelResult.file;
     if (isRecord(file) && typeof file.content === 'string') {
-      return file.content;
+      return { text: file.content, mediaBytes: 0, mediaTokens: 0, hasBinaryBlock: false };
     }
     const stdout = asString(topLevelResult.stdout) ?? '';
     const stderr = asString(topLevelResult.stderr) ?? '';
     if (stdout || stderr) {
-      return [stdout, stderr].filter(Boolean).join('\n');
+      return {
+        text: [stdout, stderr].filter(Boolean).join('\n'),
+        mediaBytes: 0,
+        mediaTokens: 0,
+        hasBinaryBlock: false,
+      };
     }
     const contentStr = asString(topLevelResult.content);
-    if (contentStr) return contentStr;
+    if (contentStr) {
+      return { text: contentStr, mediaBytes: 0, mediaTokens: 0, hasBinaryBlock: false };
+    }
   }
-  return '';
+  return { text: '', mediaBytes: 0, mediaTokens: 0, hasBinaryBlock: false };
 }
 
 function getFilePathFromInput(input: Record<string, unknown>): string | undefined {
@@ -95,8 +128,37 @@ export class ClaudeCodeAdapter implements TranscriptAdapter {
     return path.join(os.homedir(), '.claude', 'projects');
   }
 
-  discoverFiles(rootDir: string): string[] {
-    return discoverJsonlFiles(rootDir);
+  discoverFiles(rootDir: string, repoRoot?: string): string[] {
+    if (!repoRoot || !rootDir || !fs.existsSync(rootDir)) {
+      return discoverJsonlFiles(rootDir);
+    }
+
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(rootDir, { withFileTypes: true });
+    } catch {
+      return [];
+    }
+
+    const repoSlug = normalizeClaudeSlug(repoRoot);
+    const results: string[] = [];
+    for (const entry of entries) {
+      const fullPath = path.join(rootDir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name.startsWith('-')) {
+          const entrySlug = normalizeClaudeSlug(entry.name);
+          if (entrySlug !== repoSlug && !entrySlug.startsWith(`${repoSlug}-`)) {
+            continue;
+          }
+        }
+        results.push(...discoverJsonlFiles(fullPath));
+      } else if (entry.isFile() && entry.name.endsWith('.jsonl')) {
+        results.push(fullPath);
+      }
+    }
+
+    results.sort();
+    return results;
   }
 
   canParse(_filePath: string, firstLines: string[]): boolean {
@@ -158,18 +220,22 @@ export class ClaudeCodeAdapter implements TranscriptAdapter {
       ) {
         const delta = newInputTokens - prevInputTokens;
         const sumEstimated = pendingReadsForDelta.reduce((sum, r) => sum + r.estimatedTokens, 0);
-        const sumChars = pendingReadsForDelta.reduce((sum, r) => sum + r.chars, 0);
-        // Only trust delta when it sits in a plausible band around chars/4 (guards against
-        // context compaction, huge system prompts, or unrelated cache resets).
+        const sumWeight = pendingReadsForDelta.reduce(
+          (sum, r) => sum + (r.chars > 0 ? r.chars : r.estimatedTokens * 4),
+          0,
+        );
+        // Only trust delta when it sits in a plausible band around estimated tokens (guards
+        // against context compaction, huge system prompts, or unrelated cache resets).
         if (
           delta > 0 &&
           sumEstimated > 0 &&
-          sumChars > 0 &&
+          sumWeight > 0 &&
           delta >= sumEstimated * 0.2 &&
           delta <= sumEstimated * 1.5
         ) {
           for (const readEvt of pendingReadsForDelta) {
-            readEvt.exactTokens = Math.max(1, Math.round((delta * readEvt.chars) / sumChars));
+            const weight = readEvt.chars > 0 ? readEvt.chars : readEvt.estimatedTokens * 4;
+            readEvt.exactTokens = Math.max(1, Math.round((delta * weight) / sumWeight));
           }
         }
       }
@@ -274,10 +340,11 @@ export class ClaudeCodeAdapter implements TranscriptAdapter {
 
           const pending = pendingTools.get(toolUseId);
           const isError = block.is_error === true;
-          const text = extractToolResultText(block.content, rawEntry.toolUseResult);
+          const payload = extractToolResultPayload(block.content, rawEntry.toolUseResult);
+          const text = payload.text;
           const chars = text.length;
-          const bytes = Buffer.byteLength(text, 'utf8');
-          const estimated = estimateTokens(chars);
+          const bytes = Buffer.byteLength(text, 'utf8') + payload.mediaBytes;
+          const estimated = estimateTokens(chars) + payload.mediaTokens;
 
           if (!pending) {
             pendingOtherChars += chars;
@@ -285,7 +352,7 @@ export class ClaudeCodeAdapter implements TranscriptAdapter {
           }
 
           if (READ_TOOL_NAMES.has(pending.name)) {
-            if (isError) {
+            if (isError || (chars === 0 && payload.mediaBytes === 0 && !payload.hasBinaryBlock)) {
               pendingOtherChars += chars;
               continue;
             }
@@ -301,7 +368,7 @@ export class ClaudeCodeAdapter implements TranscriptAdapter {
               chars,
               bytes,
               estimatedTokens: estimated,
-              looksBinaryOrBase64: detectBinaryOrBase64(text),
+              looksBinaryOrBase64: payload.hasBinaryBlock || detectBinaryOrBase64(text),
               seq: seq++,
             };
             events.push(readEvent);
@@ -312,16 +379,22 @@ export class ClaudeCodeAdapter implements TranscriptAdapter {
               pendingOtherChars += chars;
               continue;
             }
-            const readTarget = !isError ? extractFileReadFromShellCommand(command) : null;
-            if (readTarget && chars > 0) {
+            const parsedRead = !isError ? parseShellFileRead(command) : null;
+            if (parsedRead && estimated > 0) {
+              const baseCwd = pending.cwd ?? currentCwd;
+              const effectiveCwd = parsedRead.cwd
+                ? (path.isAbsolute(parsedRead.cwd) || !baseCwd
+                    ? parsedRead.cwd
+                    : path.resolve(baseCwd, parsedRead.cwd))
+                : baseCwd;
               const readEvent: FileReadEvent = {
                 type: 'file_read',
-                path: readTarget,
-                cwd: pending.cwd ?? currentCwd,
+                path: parsedRead.path,
+                cwd: effectiveCwd,
                 chars,
                 bytes,
                 estimatedTokens: estimated,
-                looksBinaryOrBase64: detectBinaryOrBase64(text),
+                looksBinaryOrBase64: payload.hasBinaryBlock || detectBinaryOrBase64(text),
                 seq: seq++,
               };
               events.push(readEvent);

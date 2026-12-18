@@ -12,10 +12,10 @@ import {
   detectBinaryOrBase64,
   discoverJsonlFiles,
   estimateTokens,
-  extractFileReadFromShellCommand,
   extractPatchedFilesFromApplyPatch,
   isRecord,
   parseDate,
+  parseShellFileRead,
   readJsonlFile,
 } from './utils.js';
 
@@ -279,15 +279,21 @@ export class CodexCliAdapter implements TranscriptAdapter {
       if (SHELL_TOOL_NAMES.has(pending.name)) {
         const command = extractCommandString(pending.args);
         if (!command) return;
-        const readTarget =
+        const parsedRead =
           (exitCode === undefined || exitCode === 0)
-            ? extractFileReadFromShellCommand(command)
+            ? parseShellFileRead(command)
             : null;
-        if (readTarget && chars > 0) {
+        if (parsedRead && chars > 0) {
+          const baseCwd = pending.cwd ?? currentCwd;
+          const effectiveCwd = parsedRead.cwd
+            ? (path.isAbsolute(parsedRead.cwd) || !baseCwd
+                ? parsedRead.cwd
+                : path.resolve(baseCwd, parsedRead.cwd))
+            : baseCwd;
           const readEvent: FileReadEvent = {
             type: 'file_read',
-            path: readTarget,
-            cwd: pending.cwd ?? currentCwd,
+            path: parsedRead.path,
+            cwd: effectiveCwd,
             chars,
             bytes,
             estimatedTokens: estimated,

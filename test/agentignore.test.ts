@@ -7,9 +7,14 @@ import { afterEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { ClaudeCodeAdapter } from '../src/adapters/claude.js';
 import { CodexCliAdapter } from '../src/adapters/codex.js';
-import { extractFileReadFromShellCommand } from '../src/adapters/utils.js';
+import {
+  extractFileReadFromShellCommand,
+  isChainedFileReadCommand,
+  parseShellFileRead,
+} from '../src/adapters/utils.js';
 import { applyIgnoreFix, createUnifiedDiff } from '../src/diff/index.js';
 import { formatReport } from '../src/report/index.js';
+import { getCommandTip } from '../src/rules/index.js';
 import { IgnoreMatcher } from '../src/rules/ignore.js';
 import { resolveTargetFiles, scanTranscripts } from '../src/scanner/index.js';
 
@@ -173,6 +178,99 @@ describe('Shell file-read extraction', () => {
     assert.equal(extractFileReadFromShellCommand('cat foo.txt | grep bar'), null);
     assert.equal(extractFileReadFromShellCommand('sed -i "s/a/b/" foo.txt'), null);
     assert.equal(extractFileReadFromShellCommand('npm test'), null);
+
+    // Leading cd prefixes (&& and ;)
+    assert.deepEqual(
+      parseShellFileRead('cd /Users/ro/proj; sed -n 1,200p generator/judge.py'),
+      { path: 'generator/judge.py', cwd: '/Users/ro/proj' },
+    );
+    assert.deepEqual(
+      parseShellFileRead('cd ~/proj && cat dist/bundle.js'),
+      { path: 'dist/bundle.js', cwd: path.join(os.homedir(), 'proj') },
+    );
+    assert.equal(
+      parseShellFileRead('cd /tmp/a && cat foo.txt && cat bar.txt'),
+      null,
+    );
+
+    // Chained file reads
+    assert.equal(isChainedFileReadCommand('cat NEXT.md && echo === && cat docs/a.md'), true);
+    assert.equal(isChainedFileReadCommand('cd ~/proj && cat a.swift && sed -n 1,80p b.swift'), true);
+    assert.equal(isChainedFileReadCommand('cat a.md && git status'), false);
+    assert.equal(isChainedFileReadCommand('npm test'), false);
+    assert.match(getCommandTip('cat a.md && sed -n 1,80p b.md'), /chained file reads/i);
+  });
+});
+
+describe('Claude image blocks, empty reads, and slug pre-filter', () => {
+  it('estimates image tool_result blocks conservatively and skips empty reads', () => {
+    const repo = makeTempGitRepo();
+    const dir = makeTempDir('agentignore-claude-media-');
+    const file = path.join(dir, 'media.jsonl');
+    const fakePngBase64 = 'A'.repeat(400_000); // would be 100k if treated as text!
+    const lines = [
+      JSON.stringify({
+        type: 'assistant',
+        sessionId: 'm1',
+        cwd: repo,
+        timestamp: '2026-12-16T10:00:00.000Z',
+        message: {
+          id: 'msg_1',
+          role: 'assistant',
+          content: [
+            { type: 'tool_use', id: 't_img', name: 'Read', input: { file_path: path.join(repo, 'shot.png') } },
+            { type: 'tool_use', id: 't_empty', name: 'Read', input: { file_path: path.join(repo, 'dist/empty.js') } },
+          ],
+        },
+      }),
+      JSON.stringify({
+        type: 'user',
+        sessionId: 'm1',
+        cwd: repo,
+        timestamp: '2026-12-16T10:00:01.000Z',
+        message: {
+          role: 'user',
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: 't_img',
+              content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: fakePngBase64 } }],
+            },
+            { type: 'tool_result', tool_use_id: 't_empty', content: '' },
+          ],
+        },
+      }),
+    ];
+    fs.writeFileSync(file, `${lines.join('\n')}\n`, 'utf8');
+
+    const adapter = new ClaudeCodeAdapter();
+    const session = adapter.parseFile(file);
+    assert.ok(session);
+    const reads = session.events.filter((e) => e.type === 'file_read');
+    assert.equal(reads.length, 1);
+    assert.equal(reads[0]!.estimatedTokens, 1500);
+    assert.equal(reads[0]!.looksBinaryOrBase64, true);
+    assert.equal(reads[0]!.bytes, 300_000);
+  });
+
+  it('pre-filters Claude project directories by repo slug when repoRoot is provided', () => {
+    const projectsRoot = makeTempDir('agentignore-projects-');
+    const keepExact = path.join(projectsRoot, '-Users-ro-proj');
+    const keepSub = path.join(projectsRoot, '-Users-ro-proj-sub');
+    const skipOther = path.join(projectsRoot, '-Users-ro-other');
+    fs.mkdirSync(keepExact);
+    fs.mkdirSync(keepSub);
+    fs.mkdirSync(skipOther);
+    fs.writeFileSync(path.join(keepExact, 'a.jsonl'), '');
+    fs.writeFileSync(path.join(keepSub, 'b.jsonl'), '');
+    fs.writeFileSync(path.join(skipOther, 'c.jsonl'), '');
+
+    const adapter = new ClaudeCodeAdapter();
+    const filtered = adapter.discoverFiles(projectsRoot, '/Users/ro/proj');
+    assert.deepEqual(
+      filtered,
+      [path.join(keepExact, 'a.jsonl'), path.join(keepSub, 'b.jsonl')].sort(),
+    );
   });
 });
 

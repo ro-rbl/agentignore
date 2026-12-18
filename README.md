@@ -77,7 +77,7 @@ Top noisy commands
 Dry run — no files modified. Run with --fix to add 5 patterns to .claudeignore.
 ```
 
-> **Cost estimate note:** The API-equivalent cost uses a transparent default rate of **$3.00 / 1M input tokens** (included as `costRatePerMillionTokens` in `--json` output). When exact input-token deltas are present and plausible (e.g. Claude Code `message.usage`), `agentignore` uses them; otherwise it falls back to `ceil(chars / 4)`.
+> **Cost estimate note:** The API-equivalent cost uses a transparent default rate of **$3.00 / 1M input tokens** (included as `costRatePerMillionTokens` in `--json` output). When exact input-token deltas are present and plausible (e.g. Claude Code `message.usage`), `agentignore` uses them; otherwise it falls back to `ceil(chars / 4)` for text and a conservative `1,500` tokens per base64 image/document block (rather than `base64.length / 4`).
 
 ## What `--fix` Will and Won't Touch
 
@@ -120,7 +120,7 @@ export interface TranscriptAdapter {
   readonly name: string;        // e.g. "aider"
   readonly displayName: string; // e.g. "Aider"
   defaultLogDir(): string;
-  discoverFiles(rootDir: string): string[];
+  discoverFiles(rootDir: string, repoRoot?: string): string[];
   canParse(filePath: string, firstLines: string[]): boolean;
   parseFile(filePath: string): ParsedSession | null;
 }

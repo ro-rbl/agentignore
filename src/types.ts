@@ -89,9 +89,11 @@ export interface TranscriptAdapter {
   defaultLogDir(): string;
   /**
    * Discover candidate `.jsonl` transcript files under a directory.
+   * When `repoRoot` is provided, adapters may pre-filter subdirectories that
+   * cannot belong to that repository for speed.
    * Should return an empty array if the directory does not exist.
    */
-  discoverFiles(rootDir: string): string[];
+  discoverFiles(rootDir: string, repoRoot?: string): string[];
   /**
    * Return true if this adapter can likely parse the given JSONL file.
    * Used when scanning a user-supplied `--log-dir` across multiple adapters.
