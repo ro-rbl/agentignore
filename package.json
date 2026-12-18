@@ -19,6 +19,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json && node -e \"import('node:fs').then((m) => m.chmodSync('dist/cli.js', 0o755))\"",
+    "prepare": "npm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && tsc -p tsconfig.test.json && node --test dist-test/test/agentignore.test.js",
     "test:only": "tsc -p tsconfig.test.json && node --test dist-test/test/agentignore.test.js",

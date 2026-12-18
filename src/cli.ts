@@ -31,7 +31,8 @@ file reads and noisy shell commands, then generate an actionable ignore-file dif
 100% local — never transmits transcript contents or requires API keys.
 
 Usage:
-  npx agentignore [options]
+  agentignore [options]
+  npx github:ro-rbl/agentignore [options]
 
 Options:
   --target <claude|cursor|all>  Ignore file(s) to target (default: auto-detect, else claude)

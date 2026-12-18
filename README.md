@@ -3,7 +3,7 @@
 100% local, zero-config CLI that scans your coding-agent transcripts for the current repository, finds high-token / low-value file reads and noisy shell commands, and generates an actionable ignore-file diff with projected token savings.
 
 - **100% local & deterministic** — no API keys, no network calls, never transmits transcript contents.
-- **Zero runtime dependencies** — pure TypeScript/Node built-ins, fast via `npx`.
+- **Zero runtime dependencies** — pure TypeScript/Node built-ins, runnable straight from GitHub via `npx` or linked locally.
 - **Dry-run by default** — never modifies files unless you pass `--fix`.
 - **Deduplicates automatically** — checks existing `.gitignore`, `.claudeignore`, and `.cursorignore` so patterns aren't duplicated.
 
@@ -21,24 +21,31 @@ Use `--log-dir <path>` (repeatable) to scan a custom folder. Malformed JSONL lin
 Run inside any git repository (defaults to dry-run over the last 30 days):
 
 ```bash
-npx agentignore
+npx github:ro-rbl/agentignore
 ```
 
 Apply high-confidence ignore patterns and print a unified diff:
 
 ```bash
-npx agentignore --fix
+npx github:ro-rbl/agentignore --fix
 ```
 
 Common options:
 
 ```bash
-npx agentignore --target cursor          # target .cursorignore
-npx agentignore --target all --fix       # update both .claudeignore and .cursorignore
-npx agentignore --days 90                # expand lookback window
-npx agentignore --min-tokens 2500        # hide smaller findings
-npx agentignore --log-dir ./my-logs      # scan a custom transcript directory
-npx agentignore --json                   # emit machine-readable JSON
+npx github:ro-rbl/agentignore --target cursor          # target .cursorignore
+npx github:ro-rbl/agentignore --target all --fix       # update both .claudeignore and .cursorignore
+npx github:ro-rbl/agentignore --days 90                # expand lookback window
+npx github:ro-rbl/agentignore --min-tokens 2500        # hide smaller findings
+npx github:ro-rbl/agentignore --log-dir ./my-logs      # scan a custom transcript directory
+npx github:ro-rbl/agentignore --json                   # emit machine-readable JSON
+```
+
+Or install/link locally so you can run `agentignore` directly:
+
+```bash
+git clone https://github.com/ro-rbl/agentignore.git
+cd agentignore && npm install && npm link
 ```
 
 ## Example Output
